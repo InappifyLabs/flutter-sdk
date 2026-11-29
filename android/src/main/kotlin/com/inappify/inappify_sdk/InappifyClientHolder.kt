@@ -37,11 +37,24 @@ internal class InappifyNativeSession(
   private var selectedClient: InappifyClient? = null
   private var closed = false
   private val listeners = LinkedHashSet<ListenerBinding>()
+  private val paywallInvalidationListeners = LinkedHashSet<() -> Unit>()
 
   val protocol: MobileProtocol? get() = synchronized(lock) { selectedProtocol }
   val currentClient: InappifyClient? get() = synchronized(lock) { selectedClient }
   fun tryBeginPurchase(): Boolean = purchaseInProgress.compareAndSet(false, true)
   fun endPurchase() { purchaseInProgress.set(false) }
+
+  /** Presentation-only admission notice shared by engines, independent of SDK event delivery. */
+  fun observePaywallInvalidation(listener: () -> Unit): AutoCloseable = synchronized(lock) {
+    check(!closed) { "The native session is closed." }
+    paywallInvalidationListeners.add(listener)
+    AutoCloseable { synchronized(lock) { paywallInvalidationListeners.remove(listener) } }
+  }
+
+  fun invalidatePaywalls() {
+    val callbacks = synchronized(lock) { paywallInvalidationListeners.toList() }
+    callbacks.forEach { callback -> runCatching { callback() } }
+  }
 
   fun requireClient(): InappifyClient = currentClient ?: throw NativeSessionException(
     "notConfigured", "Configure the native SDK before calling this operation.",
@@ -88,6 +101,7 @@ internal class InappifyNativeSession(
         it.registration?.close(); it.registration = null
       }
       listeners.clear()
+      paywallInvalidationListeners.clear()
       listOfNotNull(selectedClient).also {
         selectedClient = null
       }

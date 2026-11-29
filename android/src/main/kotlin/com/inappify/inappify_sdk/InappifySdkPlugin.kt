@@ -52,6 +52,8 @@ class InappifySdkPlugin :
   private var httpSink: EventChannel.EventSink? = null
   private var hostVersion = HostApplicationVersion(versionName = "", versionCode = 0L)
   private var engineGeneration: Long = 0L
+  private var paywallFactory: InappifyPaywallViewFactory? = null
+  private var paywallInvalidationRegistration: AutoCloseable? = null
 
   override fun onAttachedToEngine(
     @NonNull flutterPluginBinding: FlutterPlugin.FlutterPluginBinding,
@@ -65,6 +67,19 @@ class InappifySdkPlugin :
     operationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     mainHandler = Handler(Looper.getMainLooper())
     engineGeneration += 1L
+    paywallFactory = InappifyPaywallViewFactory(flutterPluginBinding.binaryMessenger,
+      sessionProvider = { session }, activityProvider = { currentActivity }).also {
+      flutterPluginBinding.platformViewRegistry.registerViewFactory(InappifyPaywallViewFactory.VIEW_TYPE, it)
+    }
+    val generation = engineGeneration
+    paywallInvalidationRegistration = ownedSession.observePaywallInvalidation {
+      val revoke = {
+        if (engineGeneration == generation && session === ownedSession) {
+          paywallFactory?.invalidateAll("identityChanged", "The native SDK session changed. Reopen the paywall with the current offering.")
+        }
+      }
+      if (Looper.myLooper() == Looper.getMainLooper()) revoke() else mainHandler?.post { revoke() }
+    }
 
     methodChannel = MethodChannel(
       flutterPluginBinding.binaryMessenger,
@@ -193,10 +208,12 @@ class InappifySdkPlugin :
     activityBinding = binding
     currentActivity = binding.activity
     binding.addOnNewIntentListener(this)
+    paywallFactory?.onActivityAttached()
     forwardPaymentReturn(binding.activity.intent)
   }
 
   override fun onDetachedFromActivityForConfigChanges() {
+    paywallFactory?.onActivityDetached(forConfigChanges = true)
     activityBinding?.removeOnNewIntentListener(this)
     activityBinding = null
     currentActivity = null
@@ -207,7 +224,10 @@ class InappifySdkPlugin :
   }
 
   override fun onDetachedFromActivity() {
-    onDetachedFromActivityForConfigChanges()
+    paywallFactory?.onActivityDetached(forConfigChanges = false)
+    activityBinding?.removeOnNewIntentListener(this)
+    activityBinding = null
+    currentActivity = null
   }
 
   override fun onNewIntent(intent: Intent): Boolean {
@@ -225,6 +245,10 @@ class InappifySdkPlugin :
     @NonNull binding: FlutterPlugin.FlutterPluginBinding,
   ) {
     engineGeneration += 1L
+    paywallInvalidationRegistration?.close()
+    paywallInvalidationRegistration = null
+    paywallFactory?.dispose()
+    paywallFactory = null
     logRegistration?.close()
     logRegistration = null
     deliveryRelay?.close()
@@ -412,6 +436,12 @@ class InappifySdkPlugin :
         hostVersion,
       ), session!!))
       return
+    }
+    // Revoke presentation immediately while identity-changing work is admitted. Commerce,
+    // persistence and session transitions remain owned by the existing serialized bridge.
+    if (call.method in setOf(InappifyChannelContract.CONFIGURE_METHOD,
+        InappifyChannelContract.LOGIN_METHOD, InappifyChannelContract.LOGOUT_METHOD)) {
+      session?.invalidatePaywalls()
     }
     val generation = engineGeneration
     val activity = currentActivity

@@ -139,6 +139,25 @@ Writes retain native validation, durable queue, batching, retry and quarantine.
 Null/empty means deletion. Go V2 attributes are write-only. No public queue,
 flush, standalone attribute-sync, deletion or manual targeting controls remain.
 
+## Paywall presentation
+
+After configuring the SDK, display and manage the current offering's paywall:
+
+```dart
+final outcome = await InappifyUI.presentPaywall(context);
+```
+
+Use `InappifyUI.presentPaywallIfNeeded(context, 'premium')` to check fresh
+entitlements first. Both methods accept `offering` or `placementIdentifier`,
+`displayCloseButton`, `useRootNavigator`, `locale`, `colorScheme`, `assetHosts`
+and optional lifecycle observers. They return `InappifyPaywallResult`:
+`notPresented`, `cancelled`, `error`, `purchased`, `restored` or `pending`.
+No purchase callback is required. For embedded UI and custom purchase handling,
+use `InappifyPaywallView`; existing `offering.showPaywall(...)` stays compatible.
+See [paywall presentation and outcomes](PAYWALLS_AND_TARGETING.md#managed-paywall-presentation)
+for platform support and pending-payment recovery. Confirm access through fresh
+CustomerInfo rather than the presentation result.
+
 ## Purchase, discount links and recovery
 
 ```dart
@@ -191,7 +210,8 @@ Android automatically recovers on configure/identity changes, foreground and
 reconnect (pending work or five minutes elapsed), with thirty-second error backoff.
 Marked return links enter the same native coordinator; ordinary links do not force
 sync. Flutter forwards new Android intents without consuming host navigation.
-The explicit `syncStorePurchases()` and `restoreStorePurchases()` methods remain parameter-free. Recovery is internal and automatic.
+The explicit `syncStorePurchases()` and `restoreStorePurchases()` methods need no
+Activity or manual recovery arguments. Recovery is internal and automatic.
 
 ## Additional surfaces
 

@@ -13,6 +13,12 @@ Android store packaging for the **0.2.7** release is described in
 [store-specific builds](doc/ANDROID_STORES.md). Set `inappifyStore=myket` or
 `inappifyStore=bazaar` at build time; API keys alone do not remove permissions.
 
+Use [managed paywall presentation](doc/PAYWALLS_AND_TARGETING.md#managed-paywall-presentation)
+to display an offering and handle purchases and restoration with one call.
+Android reuses the Kotlin renderer, with its native package fallback on the
+currently published dependency. The guide also covers custom embedded views,
+live color-scheme controls and coordinated-release requirements.
+
 ## Configure and identify the customer
 
 ```dart
@@ -30,6 +36,53 @@ await InappifySdk.setEmail('person@example.com');
 The verified server configuration supplies market and RSA key. Android reads
 app metadata itself. Configure on startup; automatic prefetch/recovery belongs to
 the native SDK. Web identity uses an Identity Ticket or OTP; see [Web](doc/WEB.md).
+
+## Display a paywall
+
+Call from a user action after configuring the SDK. No purchase callback is needed:
+
+```dart
+final outcome = await InappifyUI.presentPaywall(
+  context,
+  displayCloseButton: true,
+  assetHosts: const {'api.inappify.com'}, // Your uploaded-media HTTPS host.
+);
+```
+
+To show it only when a fresh customer response has no active premium access:
+
+```dart
+final conditionalOutcome = await InappifyUI.presentPaywallIfNeeded(
+  context,
+  'premium',
+  displayCloseButton: true,
+);
+```
+
+Pass `offering: offering` to use an existing SDK offering, or
+`placementIdentifier: 'home'` to use the server's placement selection. Purchases
+start only when the customer presses a purchase button. The result is
+`notPresented`, `cancelled`, `error`, `purchased`, `restored` or `pending`.
+Direct-payment checkout opens its trusted HTTPS URL and returns `pending`;
+opening the browser does not complete payment. Optional `onPurchasePending`
+receives the full typed result for your recovery flow and must not open a second
+checkout. See [outcomes and recovery](doc/PAYWALLS_AND_TARGETING.md#outcomes-and-recovery).
+
+Use a fresh successful CustomerInfo response before unlocking features, rather
+than the presentation enum:
+
+```dart
+final access = await InappifySdk.getCustomerInfoResult(
+  fetchPolicy: InappifyCacheFetchPolicy.fetchCurrent,
+);
+final hasPremium = access.isSuccess &&
+    access.data?.entitlements.active.containsKey('premium') == true;
+```
+
+The method names follow the familiar
+[RevenueCat Flutter paywall API pattern](https://www.revenuecat.com/docs/tools/paywalls/displaying-paywalls).
+Inappify's additional `pending` outcome preserves its Direct-payment and store
+processing workflows.
 
 ## Offerings, customer info and purchase
 

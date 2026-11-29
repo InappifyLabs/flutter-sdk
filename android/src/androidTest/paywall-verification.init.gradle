@@ -1,0 +1,66 @@
+// Opt-in verification only. The normal plugin dependency and store metadata stay unchanged.
+def repositoryValue = gradle.startParameter.projectProperties["inappifyPaywallTestRepository"]
+def publishedNative = gradle.startParameter.projectProperties["disableLocalNativeSubstitution"] == "true"
+def cachedDependencies = gradle.startParameter.projectProperties["inappifyPaywallTestCacheRepository"]
+def testStore = gradle.startParameter.projectProperties["inappifyStore"] ?: "allStores"
+if (!(testStore in ["allStores", "myket", "bazaar", "direct"])) {
+    throw new GradleException("inappifyStore must be allStores, myket, bazaar, or direct.")
+}
+if ((!repositoryValue?.trim() && !publishedNative) || !cachedDependencies?.trim()) {
+    // Gradle also evaluates init scripts in included Flutter tooling/buildSrc builds.
+    if (gradle.parent != null) return
+    throw new GradleException("Pass inappifyPaywallTestRepository (or disableLocalNativeSubstitution=true) and inappifyPaywallTestCacheRepository to run paywall bridge verification.")
+}
+def repositoryDirectory = publishedNative ? null : new File(repositoryValue).canonicalFile
+def nativeVersion = gradle.startParameter.projectProperties["inappifyPaywallTestVersion"] ?: "0.2.7-beta.999"
+if (!(nativeVersion ==~ /\d+\.\d+\.\d+(?:-beta\.\d+)?/)) {
+    throw new GradleException("inappifyPaywallTestVersion must be a supported native SDK version.")
+}
+def moduleDirectory = publishedNative ? null : new File(repositoryDirectory, "com/inappify/kotlin-sdk/${nativeVersion}")
+if (!publishedNative && (!new File(moduleDirectory, "kotlin-sdk-${nativeVersion}.module").isFile() ||
+    !new File(moduleDirectory, "kotlin-sdk-${nativeVersion}.pom").isFile())) {
+    throw new GradleException("Publish the complete native Maven publication (including .module and .pom metadata) to inappifyPaywallTestRepository first.")
+}
+
+gradle.beforeProject { project ->
+    if (!publishedNative) project.repositories.maven {
+        name = "PaywallBridgeVerification"
+        url = repositoryDirectory.toURI()
+        content { includeModule("com.inappify", "kotlin-sdk") }
+        metadataSources {
+            gradleMetadata()
+            mavenPom()
+        }
+    }
+    if (cachedDependencies?.trim()) {
+        project.repositories.maven {
+            name = "PaywallBridgeCachedTestDependencies"
+            url = new File(cachedDependencies).canonicalFile.toURI()
+            metadataSources {
+                mavenPom()
+                ignoreGradleMetadataRedirection()
+            }
+        }
+    }
+    if (!publishedNative) project.configurations.configureEach { configuration ->
+        configuration.resolutionStrategy.dependencySubstitution {
+            substitute(module("com.github.InappifyLabs:kotlin-sdk"))
+                .using(module("com.inappify:kotlin-sdk:${nativeVersion}"))
+                .because("Verify the current native renderer without mixing Android Gradle plugin versions or dropping store dependencies.")
+        }
+    }
+    if (!publishedNative) project.plugins.withId("com.android.application") {
+        // The host also resolves native transitives after dependency substitution.
+        // Select its store dimension through Android's normal variant matching.
+        project.extensions.getByName("android").defaultConfig
+            .missingDimensionStrategy("inappifyStore", testStore)
+    }
+    project.plugins.withId("com.android.library") {
+        if (project.path == ":inappify_sdk") {
+            project.extensions.getByName("android").defaultConfig.testInstrumentationRunner =
+                "androidx.test.runner.AndroidJUnitRunner"
+            project.dependencies.add("androidTestImplementation", "androidx.test.ext:junit:1.1.5")
+            project.dependencies.add("androidTestImplementation", "androidx.test:runner:1.5.2")
+        }
+    }
+}

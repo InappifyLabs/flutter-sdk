@@ -3,6 +3,10 @@ import 'dart:async';
 import 'package:inappify_sdk/models/log_level.dart';
 import 'package:inappify_sdk/src/logging/native_logging.dart';
 export 'package:inappify_sdk/models/log_level.dart';
+export 'package:inappify_sdk/ui/inappify_paywall_view.dart';
+export 'package:inappify_sdk/ui/inappify_ui.dart';
+export 'package:inappify_sdk/models/offering_model.dart';
+export 'package:inappify_sdk/models/purchase_result.dart';
 
 import 'package:inappify_sdk/models/attribute.dart';
 import 'package:inappify_sdk/models/mobile_v2.dart';
@@ -637,9 +641,11 @@ class InappifySdk {
   }
 
   /// Typed result retains the attempt key for retrying the same logical purchase.
+  /// [admissionGuard] can prevent queued dispatch after its presentation expires.
   static Future<InappifySdkResult<PurchaseResult>> purchaseResult(
-    InappifyPurchaseParams params,
-  ) async {
+    InappifyPurchaseParams params, {
+    bool Function()? admissionGuard,
+  }) async {
     final selected = params.packageToPurchase;
     final product = selected.product?.identifier;
     final offering = selected.offeringIdentifier;
@@ -676,6 +682,7 @@ class InappifySdk {
         paywallId: params.paywallId,
         paywallRevision: params.paywallRevision,
       ),
+      admissionGuard: admissionGuard,
     );
     return _record(_withIdempotencyKey(result, idempotencyKey: id));
   }
@@ -1073,8 +1080,9 @@ class InappifySdk {
 
   /// Restores eligible store purchases after an explicit user action.
   static Future<InappifySdkResult<InappifyRestoreResult>>
-  restoreStorePurchases() async =>
-      _record(await _coordinator.restoreStorePurchases());
+  restoreStorePurchases({bool Function()? admissionGuard}) async => _record(
+    await _coordinator.restoreStorePurchases(admissionGuard: admissionGuard),
+  );
 
   /// Returns server-authoritative deliveries. Does not grant host inventory.
   static Future<InappifySdkResult<InappifyConsumableSyncResult>>

@@ -1,7 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:inappify_sdk/inappify_sdk.dart';
-import 'package:inappify_sdk/models/offering_model.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -36,6 +35,7 @@ class _ExamplePageState extends State<_ExamplePage> {
   bool _configured = false;
   String _message = 'Provide a public app key, then configure the SDK.';
   OfferingModel? _offering;
+  InappifySdkResult<PurchaseResult>? _pendingPurchase;
 
   Future<void> _perform(Future<String> Function() operation) async {
     setState(() => _busy = true);
@@ -71,6 +71,67 @@ class _ExamplePageState extends State<_ExamplePage> {
     return _offering == null
         ? 'No offering selected by the server.'
         : 'Current offering: ${_offering!.identifier}';
+  }
+
+  Future<String> _showPaywall({bool onlyIfNeeded = false}) async {
+    final offering = _offering;
+    if (offering == null) return 'Load an offering first.';
+    InappifyFailure? failure;
+    void retainPending(InappifySdkResult<PurchaseResult> result) {
+      // This observer does not launch checkout. InappifyUI opens the URL once.
+      // A production host should preserve its existing durable recovery context.
+      _pendingPurchase = result;
+    }
+
+    void recordError(InappifyFailure value) {
+      failure = value;
+      if (value.details['outcomeMayHaveCommitted'] == true) {
+        retainPending(
+          InappifySdkResult<PurchaseResult>.failure(
+            value,
+            snapshot: InappifySdk.snapshot,
+          ),
+        );
+      }
+    }
+
+    final outcome = onlyIfNeeded
+        ? await InappifyUI.presentPaywallIfNeeded(
+            context,
+            'premium',
+            offering: offering,
+            displayCloseButton: true,
+            assetHosts: const {'api.inappify.com'},
+            onPurchasePending: retainPending,
+            onPurchaseError: recordError,
+            onError: recordError,
+          )
+        : await InappifyUI.presentPaywall(
+            context,
+            offering: offering,
+            displayCloseButton: true,
+            assetHosts: const {'api.inappify.com'},
+            onPurchasePending: retainPending,
+            onPurchaseError: recordError,
+            onError: recordError,
+          );
+    if (outcome == InappifyPaywallResult.pending) {
+      return 'Payment is pending. Reconcile it before trying to pay again.';
+    }
+    if (outcome == InappifyPaywallResult.error) {
+      return _pendingPurchase != null
+          ? 'Payment status is uncertain. Check it before trying to pay again.'
+          : _failure(failure);
+    }
+    if (outcome == InappifyPaywallResult.cancelled) return 'Paywall closed.';
+    // A presentation result never substitutes for current entitlement access.
+    final customer = await InappifySdk.getCustomerInfoResult(
+      fetchPolicy: InappifyCacheFetchPolicy.fetchCurrent,
+    );
+    if (!customer.isSuccess) return _failure(customer.failure);
+    return customer.data?.entitlements.active.containsKey('premium') == true
+        ? 'Premium access is active.'
+        : 'Paywall result: ${outcome.name}. Premium access is not active.';
   }
 
   @override
@@ -115,14 +176,24 @@ class _ExamplePageState extends State<_ExamplePage> {
           child: const Text('Sync store purchases'),
         ),
         if (_offering != null)
+          FilledButton(
+            onPressed: _busy || _pendingPurchase != null
+                ? null
+                : () => _perform(_showPaywall),
+            child: const Text('Show paywall'),
+          ),
+        if (_offering != null)
           OutlinedButton(
-            onPressed: _busy ? null : () => _offering!.showPaywall(context),
-            child: const Text('Preview paywall'),
+            onPressed: _busy || _pendingPurchase != null
+                ? null
+                : () => _perform(() => _showPaywall(onlyIfNeeded: true)),
+            child: const Text('Show only without premium access'),
           ),
         const SizedBox(height: 20),
         const Text(
-          'This sample previews offerings and recovery. Integrate your own '
-          'purchase action and durable consumable delivery using the guides. '
+          'Choosing a purchase on the paywall starts a real purchase. '
+          'Nothing runs until you press a button. Use your app\'s recovery '
+          'and durable consumable delivery flow for pending payments. '
           'Web also requires the JavaScript provider bundle described in docs/WEB.md.',
         ),
       ],

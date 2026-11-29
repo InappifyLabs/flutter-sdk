@@ -221,10 +221,15 @@ class InappifyCoordinator {
   }
 
   Future<InappifySdkResult<PurchaseResult>> purchase(
-    InappifyPurchaseRequest request,
-  ) {
+    InappifyPurchaseRequest request, {
+    bool Function()? admissionGuard,
+  }) {
     return _run<PurchaseResult>(
-      (platform) => platform.purchase(request),
+      (platform) => _admitPresentation(
+        admissionGuard,
+        () => platform.purchase(request),
+        'purchase',
+      ),
       operationName: 'purchase',
     );
   }
@@ -701,11 +706,37 @@ class InappifyCoordinator {
     'getPurchaseAttempts',
     (platform) => platform.getPurchaseAttempts(),
   );
-  Future<InappifySdkResult<InappifyRestoreResult>> restoreStorePurchases() =>
-      _runMobile(
-        'restoreStorePurchases',
-        (platform) => platform.restoreStorePurchases(),
+  Future<InappifySdkResult<InappifyRestoreResult>> restoreStorePurchases({
+    bool Function()? admissionGuard,
+  }) => _runMobile(
+    'restoreStorePurchases',
+    (platform) => _admitPresentation(
+      admissionGuard,
+      platform.restoreStorePurchases,
+      'restoreStorePurchases',
+    ),
+  );
+
+  Future<InappifySdkResult<T>> _admitPresentation<T>(
+    bool Function()? guard,
+    Future<InappifySdkResult<T>> Function() operation,
+    String name,
+  ) {
+    if (guard != null && !guard()) {
+      return Future.value(
+        InappifySdkResult<T>.failure(
+          InappifyFailure(
+            code: InappifyFailureCode.identityMismatch,
+            message: 'The paywall session changed before $name could start.',
+            details: {'operation': name, 'outcomeMayHaveCommitted': false},
+          ),
+          snapshot: state.snapshot,
+        ),
       );
+    }
+    return operation();
+  }
+
   Future<InappifySdkResult<InappifyConsumableSyncResult>>
   syncPendingConsumables() => _runMobile(
     'syncPendingConsumables',
